@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDailyGame, utcDate } from './daily-puzzle';
+import { createDailyGame, formatPuzzleDate, utcDate } from './daily-puzzle';
 import { BOARD_SIZE, createGame, toggleLights, type GameState, type Move } from './game';
 
 const tiles: Move[] = Array.from({ length: BOARD_SIZE ** 2 }, (_, index) => [
@@ -27,6 +27,13 @@ describe('daily puzzle', () => {
       ]),
     );
     expect(utcDate(new Date('2026-11-20T00:00:00Z'))).toBe('2026-11-20');
+  });
+
+  it('formats the UTC puzzle date in English around midnight and across time zones', () => {
+    const beforeMidnight = new Date('2027-01-01T01:59:59+02:00');
+    const afterMidnight = new Date('2026-12-31T19:00:00-05:00');
+    expect(formatPuzzleDate(utcDate(beforeMidnight))).toBe('December 31, 2026');
+    expect(formatPuzzleDate(utcDate(afterMidnight))).toBe('January 1, 2027');
   });
 
   it('generates only puzzles with minimum solution length three across the full cycle', () => {

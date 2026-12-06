@@ -1,7 +1,13 @@
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { PRODUCTION_GAME_URL } from './app.config';
-import { isProgressKey, loadProgress, loadResultHistory, saveProgress } from './daily-progress';
-import { createDailyGame, utcDate } from './daily-puzzle';
+import {
+  dailyResult,
+  isProgressKey,
+  loadProgress,
+  loadResultHistory,
+  saveProgress,
+} from './daily-progress';
+import { createDailyGame, formatPuzzleDate, utcDate } from './daily-puzzle';
 import {
   BOARD_SIZE,
   gameStatus,
@@ -11,7 +17,7 @@ import {
   type Move,
 } from './game';
 import { createPracticeGame, type PracticeLength } from './practice-puzzle';
-import { dailyStatistics, shareText } from './results';
+import { dailyStatistics, resultLabel, shareText } from './results';
 
 @Component({
   imports: [],
@@ -33,8 +39,15 @@ export class App {
   private readonly focusedTile = signal<Move | null>(null);
   protected readonly practice = computed(() => this.practiceGame() !== null);
   protected readonly date = computed(() => this.challenge().date);
+  protected readonly displayDate = computed(() => formatPuzzleDate(this.date()));
   protected readonly game = computed(() => this.practiceGame() ?? this.challenge().progress.game);
-  protected readonly result = computed(() => this.challenge().progress.result);
+  private readonly progress = computed(() => this.challenge().progress);
+  protected readonly attempts = computed(() => this.progress().attempts);
+  protected readonly result = computed(() => dailyResult(this.progress()));
+  protected readonly outcome = computed(() => {
+    const result = this.result();
+    return result ? resultLabel(result) : null;
+  });
   protected readonly status = computed(() => gameStatus(this.game()));
   protected readonly lightsLeft = computed(() => lightsRemaining(this.game()));
   protected readonly lightCount = BOARD_SIZE ** 2;
@@ -139,7 +152,14 @@ export class App {
     const date = this.date();
     const text = shareText(date, result, this.productionGameUrl);
     const showFeedback = (message: string) => {
-      if (date === this.date() && result === this.result()) this.shareFeedback.set(message);
+      const current = this.result();
+      if (
+        date === this.date() &&
+        current?.attempts === result.attempts &&
+        current.best === result.best
+      ) {
+        this.shareFeedback.set(message);
+      }
     };
 
     this.shareFeedback.set('');
@@ -168,7 +188,7 @@ export class App {
   private commit(game: GameState): void {
     const { date, progress } = this.challenge();
     const next = saveProgress(date, progress, game);
-    if (next.result !== progress.result) this.shareFeedback.set('');
+    if (next.attempts !== progress.attempts) this.shareFeedback.set('');
     this.challenge.set({ date, progress: next });
   }
 }

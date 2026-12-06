@@ -14,9 +14,10 @@
       <p>Try turning off every light in one or two moves.</p>
     } @else {
       <p class="challenge-date">
-        <time [attr.datetime]="date()">{{ date() }}</time> UTC
+        <time [attr.datetime]="date()">{{ displayDate() }}</time>
       </p>
       <p>Leave as few lights on as you can in exactly three moves.</p>
+      <p class="reset-time">New puzzle every day at midnight UTC (00:00).</p>
     }
   </header>
 
@@ -52,10 +53,9 @@
               {{ movesLeft() }} {{ movesLeft() === 1 ? 'move left' : 'moves left' }}
             }
             @case ('perfect') {
-              Perfect! 0 of {{ lightCount }} lights remaining.
+              {{ practice() ? 'Perfect' : outcome() }}! 0 of {{ lightCount }} lights remaining.
             }
             @case ('complete') {
-              {{ lightsLeft() <= 4 ? 'Great score!' : 'Nice work!' }}
               {{ lightsLeft() }} of {{ lightCount }} lights remaining.
             }
           }
@@ -98,7 +98,7 @@
       @if (status() === 'complete') {
         Try again to see if you can leave fewer lights on.
       } @else if (status() === 'playing') {
-        Select a tile to flip its entire row and column.
+        Tap or select a tile to flip each light in its row and column once.
       } @else if (practice() && game().moveLimit === 1) {
         Ready for the two-move puzzle?
       } @else if (practice()) {
@@ -110,37 +110,70 @@
   </section>
 
   @if (!practice()) {
-    @if (result(); as result) {
+    @if (attempts() > 0) {
+      @let scored = result();
       <section class="results" aria-labelledby="results-title">
         <div class="results-header">
           <h2 id="results-title">Daily results</h2>
-          @if (result.best === 0) {
-            <span class="outcome">Perfect</span>
+          @if (scored?.best === 0) {
+            <span class="outcome">{{ outcome() }}</span>
           }
         </div>
         <dl class="metrics">
           <div>
-            <dt>First attempt</dt>
+            <dt>First score</dt>
             <dd>
-              {{ result.first }}<span> / {{ lightCount }}</span>
+              @if (scored) {
+                {{ scored.first }}<small> / {{ lightCount }}</small>
+              } @else {
+                <span aria-label="Pending">—</span>
+              }
             </dd>
           </div>
           <div>
             <dt>Best score</dt>
             <dd>
-              {{ result.best }}<span> / {{ lightCount }}</span>
+              @if (scored) {
+                {{ scored.best }}<small> / {{ lightCount }}</small>
+              } @else {
+                <span aria-label="Pending">—</span>
+              }
             </dd>
           </div>
           <div>
-            <dt>Total attempts</dt>
-            <dd>{{ result.attempts }}</dd>
+            <dt>Attempts</dt>
+            <dd>{{ attempts() }}</dd>
           </div>
         </dl>
-        <p class="results-note">Scores show the number of lights remaining.</p>
-        <button type="button" class="share" (click)="shareResult()">Share Result</button>
-        <p class="share-feedback" role="status">{{ shareFeedback() }}</p>
+        @if (scored) {
+          <p class="results-note">Scores show lights left after three moves. Lower is better.</p>
+          <button type="button" class="share" (click)="shareResult()">Share result</button>
+          <p class="share-feedback" role="status">{{ shareFeedback() }}</p>
+        } @else {
+          <p class="results-note">Finish three moves to earn your first score.</p>
+        }
       </section>
     }
+
+    <details class="rules">
+      <summary>Rules and scoring</summary>
+      <ul>
+        <li>
+          Each tile flips every light in its row and column once, including the tile you select.
+        </li>
+        <li>
+          Your first score comes from your first completed attempt. Your best score is the fewest
+          lights you’ve left on after three moves.
+        </li>
+        <li>
+          Restarting after one or two moves adds an attempt. A fresh board can be restarted freely.
+        </li>
+        <li>
+          Turn off all 16 lights on your first attempt for Perfect. A later solve is Assisted. Both
+          count toward your solve streak.
+        </li>
+      </ul>
+    </details>
 
     <section class="statistics" aria-labelledby="statistics-title">
       <h2 id="statistics-title">Daily statistics</h2>
@@ -150,15 +183,15 @@
           <dd>{{ statistics().daysPlayed }}</dd>
         </div>
         <div>
-          <dt>Perfect days</dt>
+          <dt>Days solved</dt>
           <dd>{{ statistics().perfectDays }}</dd>
         </div>
         <div>
-          <dt>Current Perfect streak</dt>
+          <dt>Current solve streak</dt>
           <dd>{{ statistics().currentPerfectStreak }}</dd>
         </div>
         <div>
-          <dt>Longest Perfect streak</dt>
+          <dt>Longest solve streak</dt>
           <dd>{{ statistics().longestPerfectStreak }}</dd>
         </div>
       </dl>

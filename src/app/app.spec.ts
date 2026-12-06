@@ -1,7 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
-import { PRODUCTION_GAME_URL } from './app.config';
 import { progressKey } from './daily-progress';
 
 const date = '2026-11-19';
@@ -20,9 +19,12 @@ function openGame() {
     restart: page.querySelector<HTMLButtonElement>('.restart')!,
     status: () => page.querySelector('[role="status"]')?.textContent,
     date: () => page.querySelector('time')?.dateTime,
+    displayDate: () => page.querySelector('time')?.textContent?.trim(),
     lights: () => tiles.map((tile) => tile.getAttribute('aria-pressed')),
     statistics: () =>
       Array.from(page.querySelectorAll('.statistics dd'), (value) => value.textContent?.trim()),
+    scores: () =>
+      Array.from(page.querySelectorAll('.results dd'), (value) => value.textContent?.trim()),
     click(selector: string) {
       page.querySelector<HTMLButtonElement>(selector)!.click();
       fixture.detectChanges();
@@ -52,6 +54,8 @@ describe('Daily Challenge', () => {
     const first = openGame();
     expect(first.tiles).toHaveLength(16);
     expect(first.date()).toBe(date);
+    expect(first.displayDate()).toBe('November 19, 2026');
+    expect(first.page.querySelector('.reset-time')?.textContent).toContain('midnight UTC (00:00)');
     expect(first.status()).toContain('3 moves left');
 
     first.play(4);
@@ -62,6 +66,63 @@ describe('Daily Challenge', () => {
     expect(reopened.lights()).toEqual(lights);
     expect(reopened.status()).toContain('2 moves left');
   });
+
+  it('counts restarts after one or two moves, preserves them on reload, and leaves scores pending', () => {
+    const game = openGame();
+    game.click('.restart');
+    expect(game.scores()).toEqual([]);
+    expect(localStorage.getItem(progressKey(date, 'attempt'))).toBeNull();
+
+    game.play(4);
+    game.click('.restart');
+    expect(game.scores()).toEqual(['—', '—', '1']);
+    expect(game.page.querySelector('.share')).toBeNull();
+    game.play(4);
+    game.play(13);
+    game.click('.restart');
+    game.click('.restart');
+    game.fixture.destroy();
+
+    const reopened = openGame();
+    expect(reopened.scores()).toEqual(['—', '—', '2']);
+    expect(reopened.status()).toContain('3 moves left');
+    expect(reopened.statistics()).toEqual(['0', '0', '0', '0']);
+    for (const index of [4, 13, 14]) reopened.play(index);
+    expect(reopened.scores()).toEqual(['0 / 16', '0 / 16', '3']);
+    expect(reopened.page.querySelector('.outcome')?.textContent?.trim()).toBe('Assisted');
+    expect(reopened.statistics()).toEqual(['1', '1', '1', '1']);
+  });
+
+  it('counts a restart after a score without changing the first or best score', () => {
+    const game = openGame();
+    for (const index of [0, 0, 0]) game.play(index);
+    expect(game.scores()).toEqual(['4 / 16', '4 / 16', '1']);
+    game.click('.restart');
+    expect(game.scores()).toEqual(['4 / 16', '4 / 16', '1']);
+    game.play(4);
+    game.click('.restart');
+    expect(game.scores()).toEqual(['4 / 16', '4 / 16', '2']);
+  });
+
+  it.each(['restart', 'finish'])(
+    'counts the same saved attempt once across tabs on %s',
+    (action) => {
+      const first = openGame();
+      first.play(0);
+      first.play(0);
+      const second = openGame();
+
+      for (const game of [first, second]) {
+        if (action === 'restart') game.click('.restart');
+        else game.play(0);
+      }
+
+      expect(first.scores()[2]).toBe('1');
+      expect(second.scores()).toEqual(first.scores());
+      const reopened = openGame();
+      expect(reopened.scores()).toEqual(first.scores());
+    },
+  );
 
   it('restores a scored attempt and preserves its first score through a retry', () => {
     const first = openGame();
@@ -89,7 +150,7 @@ describe('Daily Challenge', () => {
     const retry = openGame();
     expect(retry.status()).toContain('3 moves left');
     for (const index of [4, 13, 14]) retry.play(index);
-    expect(retry.status()).toContain('Perfect! 0 of 16 lights remaining');
+    expect(retry.status()).toContain('Assisted! 0 of 16 lights remaining');
     retry.fixture.destroy();
 
     const solved = openGame();
@@ -97,7 +158,7 @@ describe('Daily Challenge', () => {
     expect(
       Array.from(page.querySelectorAll('.results dd'), (value) => value.textContent?.trim()),
     ).toEqual([`${score} / 16`, '0 / 16', '2']);
-    expect(page.querySelector('.outcome')?.textContent?.trim()).toBe('Perfect');
+    expect(page.querySelector('.outcome')?.textContent?.trim()).toBe('Assisted');
     expect(solved.statistics()).toEqual(['1', '1', '1', '1']);
   });
 
@@ -128,6 +189,7 @@ describe('Daily Challenge', () => {
     game.fixture.detectChanges();
 
     expect(game.date()).toBe('2026-11-20');
+    expect(game.displayDate()).toBe('November 20, 2026');
     expect(game.status()).toContain('3 moves left');
     expect(game.lights()).not.toEqual(initialLights);
     expect(game.tiles.every((tile) => !tile.disabled)).toBe(true);
@@ -150,6 +212,25 @@ describe('Daily Challenge', () => {
     expect(game.status()).toContain('Perfect!');
     expect(game.restart.disabled).toBe(true);
     expect(game.statistics()).toEqual(['1', '1', '1', '1']);
+  });
+
+  it('recovers a v0.3 score and counts a restart of its saved partial retry', () => {
+    localStorage.setItem(
+      progressKey(date, 'attempt'),
+      JSON.stringify({
+        moves: [
+          [1, 0],
+          [3, 1],
+        ],
+        result: { first: 6, best: 4, attempts: 2 },
+      }),
+    );
+
+    const game = openGame();
+    expect(game.scores()).toEqual(['6 / 16', '4 / 16', '2']);
+    expect(game.status()).toContain('1 move left');
+    game.click('.restart');
+    expect(game.scores()).toEqual(['6 / 16', '4 / 16', '3']);
   });
 
   it('plays and retries both practice puzzles without changing daily progress or statistics', () => {
@@ -211,19 +292,24 @@ describe('Daily Challenge', () => {
   });
 
   it.each([
-    { method: 'native', perfect: true },
-    { method: 'native', perfect: false },
-    { method: 'clipboard', perfect: true },
-    { method: 'clipboard', perfect: false },
-  ])('shares the daily result using $method (Perfect: $perfect)', async ({ method, perfect }) => {
-    const url = 'https://three-moves.example/';
-    TestBed.overrideProvider(PRODUCTION_GAME_URL, { useValue: url });
+    { method: 'native', outcome: 'Perfect' },
+    { method: 'clipboard', outcome: 'Completed' },
+    { method: 'native failure', outcome: 'Assisted' },
+    { method: 'native cancellation', outcome: 'Perfect' },
+  ])('shares a $outcome result using $method', async ({ method, outcome }) => {
     const game = openGame();
-    for (const index of perfect ? [4, 13, 14] : [0, 0, 0]) game.play(index);
+    if (outcome === 'Assisted') {
+      game.play(4);
+      game.click('.restart');
+    }
+    for (const index of outcome === 'Completed' ? [0, 0, 0] : [4, 13, 14]) game.play(index);
     const share = vi.fn().mockResolvedValue(undefined);
+    if (method === 'native failure') share.mockRejectedValue(new Error('Share unavailable'));
+    if (method === 'native cancellation')
+      share.mockRejectedValue(new DOMException('Canceled', 'AbortError'));
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', {
-      share: method === 'native' ? share : undefined,
+      share: method === 'clipboard' ? undefined : share,
       clipboard: { writeText },
     });
 
@@ -231,19 +317,19 @@ describe('Daily Challenge', () => {
     await game.fixture.whenStable();
     game.fixture.detectChanges();
 
-    const score = perfect ? 0 : 4;
+    const score = outcome === 'Completed' ? 4 : 0;
     const text = [
-      'Three Moves — 2026-11-19 UTC',
-      `First attempt: ${score}/16 lights remaining`,
-      ...(perfect
-        ? ['Best score: 0/16 lights remaining — Perfect!', 'Reached in 1 attempt']
-        : ['Best score: 4/16 lights remaining']),
+      'Three Moves',
+      `November 19, 2026 · ${outcome}`,
+      `💡 First: ${score}/16`,
+      `🎯 Best: ${score}/16 lights left`,
+      outcome === 'Assisted' ? '🔁 2 attempts' : '🔁 1 attempt',
       '',
-      'Can you match or beat my first attempt in three moves? Play the Daily Challenge.',
-      url,
+      'Can you go lights out?',
+      'https://minutepuff.com/',
     ].join('\n');
-    if (method === 'native') {
-      expect(share).toHaveBeenCalledWith({ text });
+    if (method !== 'clipboard') expect(share).toHaveBeenCalledWith({ text });
+    if (method === 'native' || method === 'native cancellation') {
       expect(writeText).not.toHaveBeenCalled();
     } else {
       expect(writeText).toHaveBeenCalledWith(text);
