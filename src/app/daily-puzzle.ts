@@ -1,6 +1,7 @@
 import { BOARD_SIZE, createGame, type GameState, type Move } from './game';
 
 const DAY_MS = 86_400_000;
+const dateFormatter = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' });
 const TILES: Move[] = Array.from({ length: BOARD_SIZE ** 2 }, (_, index) => [
   Math.floor(index / BOARD_SIZE),
   index % BOARD_SIZE,
@@ -17,6 +18,10 @@ for (let first = 0; first < TILES.length - 2; first++) {
 
 export function utcDate(date: Date): string {
   return date.toISOString().split('T')[0];
+}
+
+export function formatPuzzleDate(date: string): string {
+  return dateFormatter.format(new Date(date));
 }
 
 export function createDailyGame(date: string): GameState {

@@ -8,13 +8,18 @@ import {
   type GameState,
   type Move,
 } from './game';
-import { recordAttempt, type DailyResult, type ResultHistory } from './results';
+import { recordScore, type DailyResult, type DailyScores, type ResultHistory } from './results';
 
 type SaveKind = 'attempt' | 'win';
 
 export interface DailyProgress {
   readonly game: GameState;
-  readonly result: DailyResult | null;
+  readonly scores: DailyScores | null;
+  readonly attempts: number;
+}
+
+export function dailyResult({ scores, attempts }: DailyProgress): DailyResult | null {
+  return scores && { ...scores, attempts };
 }
 
 export function progressKey(date: string, kind: SaveKind): string {
@@ -30,7 +35,11 @@ export function loadProgress(date: string): DailyProgress {
 
   return (
     readProgress(progressKey(date, 'attempt'), initial) ??
-    readProgress(`three-moves:v0.2:${date}:attempt`, initial) ?? { game: initial, result: null }
+    readProgress(`three-moves:v0.2:${date}:attempt`, initial) ?? {
+      game: initial,
+      scores: null,
+      attempts: 0,
+    }
   );
 }
 
@@ -41,13 +50,18 @@ function readProgress(key: string, initial: GameState): DailyProgress | null {
     if (Array.isArray(moves) && moves.length <= MOVE_LIMIT && moves.every(isMove)) {
       const game = moves.reduce((game, [row, column]) => playMove(game, row, column), initial);
       if (Array.isArray(saved)) {
-        const result =
-          gameStatus(game) === 'playing' ? null : recordAttempt(null, lightsRemaining(game));
-        return { game, result };
+        if (gameStatus(game) === 'playing') return { game, scores: null, attempts: 0 };
+        return { game, scores: recordScore(null, lightsRemaining(game)), attempts: 1 };
       }
       if (saved && typeof saved === 'object' && 'result' in saved) {
-        if (saved.result === null || isDailyResult(saved.result))
-          return { game, result: saved.result };
+        if (isDailyResult(saved.result)) {
+          const { first, best, attempts } = saved.result;
+          return { game, scores: { first, best }, attempts };
+        }
+        if (saved.result === null && gameStatus(game) === 'playing') {
+          const attempts = 'attempts' in saved ? saved.attempts : 0;
+          if (isAttemptCount(attempts)) return { game, scores: null, attempts };
+        }
       }
     }
   } catch {
@@ -63,26 +77,43 @@ export function saveProgress(
   game: GameState,
 ): DailyProgress {
   const saved = loadProgress(date);
-  if (
-    gameStatus(saved.game) === 'perfect' ||
-    (saved.result?.attempts ?? 0) > (previous.result?.attempts ?? 0)
-  ) {
+  if (gameStatus(saved.game) === 'perfect' || saved.attempts > previous.attempts) {
     return saved;
   }
 
+  const previousStatus = gameStatus(previous.game);
+  if (
+    previousStatus === 'perfect' ||
+    (game.moves.length === 0 && previous.game.moves.length === 0) ||
+    (game.moves.length > 0 && previousStatus !== 'playing')
+  )
+    return previous;
+
   const status = gameStatus(game);
-  const result =
-    status === 'playing' ? previous.result : recordAttempt(previous.result, lightsRemaining(game));
+  const completed = status !== 'playing';
+  const abandoned = game.moves.length === 0 && previousStatus === 'playing';
+  const next = {
+    game,
+    scores: completed ? recordScore(previous.scores, lightsRemaining(game)) : previous.scores,
+    attempts: previous.attempts + Number(completed || abandoned),
+  };
+  const result = dailyResult(next);
 
   try {
     // Retain the existing win key so an older attempt cannot overwrite a Perfect result.
     const kind = status === 'perfect' ? 'win' : 'attempt';
-    localStorage.setItem(progressKey(date, kind), JSON.stringify({ moves: game.moves, result }));
+    const snapshot = { moves: game.moves, result };
+    localStorage.setItem(
+      progressKey(date, kind),
+      JSON.stringify(
+        result || next.attempts === 0 ? snapshot : { ...snapshot, attempts: next.attempts },
+      ),
+    );
   } catch {
     // Keep the current attempt in memory when the browser cannot save it.
   }
 
-  return { game, result };
+  return next;
 }
 
 export function loadResultHistory(): ResultHistory {
@@ -99,7 +130,7 @@ export function loadResultHistory(): ResultHistory {
 
   const history: Partial<Record<string, DailyResult>> = {};
   for (const date of dates) {
-    const { result } = loadProgress(date);
+    const result = dailyResult(loadProgress(date));
     if (result) history[date] = result;
   }
   return history;
@@ -120,10 +151,13 @@ function isDailyResult(value: unknown): value is DailyResult {
     Number.isInteger(best) &&
     best >= 0 &&
     best <= first &&
-    typeof attempts === 'number' &&
-    Number.isSafeInteger(attempts) &&
+    isAttemptCount(attempts) &&
     attempts > 0
   );
+}
+
+function isAttemptCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isMove(value: unknown): value is Move {

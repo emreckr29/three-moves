@@ -1,23 +1,29 @@
+import { formatPuzzleDate } from './daily-puzzle';
 import { BOARD_SIZE } from './game';
 
 const DAY_MS = 86_400_000;
 
-export interface DailyResult {
+export interface DailyScores {
   readonly first: number;
   readonly best: number;
+}
+
+export interface DailyResult extends DailyScores {
   readonly attempts: number;
 }
 
 export type ResultHistory = Readonly<Partial<Record<string, DailyResult>>>;
 
-export function recordAttempt(previous: DailyResult | null, lights: number): DailyResult {
-  if (previous?.best === 0) return previous;
-
+export function recordScore(previous: DailyScores | null, lights: number): DailyScores {
   return {
     first: previous?.first ?? lights,
     best: Math.min(previous?.best ?? lights, lights),
-    attempts: (previous?.attempts ?? 0) + 1,
   };
+}
+
+export function resultLabel(result: DailyResult): 'Perfect' | 'Assisted' | 'Completed' {
+  if (result.best !== 0) return 'Completed';
+  return result.attempts === 1 ? 'Perfect' : 'Assisted';
 }
 
 export function dailyStatistics(history: ResultHistory, today: string) {
@@ -42,28 +48,16 @@ export function dailyStatistics(history: ResultHistory, today: string) {
   };
 }
 
-export function shareText(
-  date: string,
-  result: DailyResult,
-  productionGameUrl: string | null = null,
-): string {
+export function shareText(date: string, result: DailyResult, productionGameUrl: string): string {
   const lightCount = BOARD_SIZE ** 2;
-  const perfect = result.best === 0;
-  const lines = [
-    `Three Moves — ${date} UTC`,
-    `First attempt: ${result.first}/${lightCount} lights remaining`,
-    `Best score: ${result.best}/${lightCount} lights remaining${perfect ? ' — Perfect!' : ''}`,
-  ];
-
-  if (perfect) {
-    lines.push(`Reached in ${result.attempts} ${result.attempts === 1 ? 'attempt' : 'attempts'}`);
-  }
-
-  lines.push(
+  return [
+    'Three Moves',
+    `${formatPuzzleDate(date)} · ${resultLabel(result)}`,
+    `💡 First: ${result.first}/${lightCount}`,
+    `🎯 Best: ${result.best}/${lightCount} lights left`,
+    `🔁 ${result.attempts} ${result.attempts === 1 ? 'attempt' : 'attempts'}`,
     '',
-    'Can you match or beat my first attempt in three moves? Play the Daily Challenge.',
-  );
-  if (productionGameUrl) lines.push(productionGameUrl);
-
-  return lines.join('\n');
+    'Can you go lights out?',
+    productionGameUrl,
+  ].join('\n');
 }
